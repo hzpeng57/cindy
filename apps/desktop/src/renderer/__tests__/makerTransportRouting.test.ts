@@ -698,6 +698,13 @@ describe('makerApiFor 路由(完整对等会话级操作)', () => {
           createdAt: 2000,
         },
         {
+          clientId: 'after-answer',
+          role: 'assistant',
+          content: '清空后回答',
+          agentMeta: { turnCompleted: true },
+          createdAt: 2600,
+        },
+        {
           clientId: 'num-prompt',
           role: 'user',
           content: '123',
@@ -717,19 +724,6 @@ describe('makerApiFor 路由(完整对等会话级操作)', () => {
           content: { text: '', images: [{ url: 'xdt-image://1', mimeType: 'image/png' }] },
           agentMeta: null,
           createdAt: 2800,
-        },
-      ],
-      hasMore: false,
-      nextCursor: null,
-    });
-    invoke.mockResolvedValueOnce({
-      items: [
-        {
-          clientId: 'after-answer',
-          role: 'assistant',
-          content: '清空后回答',
-          agentMeta: { turnCompleted: true },
-          createdAt: 2500,
         },
       ],
       hasMore: false,
@@ -768,20 +762,10 @@ describe('makerApiFor 路由(完整对等会话级操作)', () => {
       expect.objectContaining({
         sessionId: 'remote-old',
         fromMs: 1501,
-        roles: ['user'],
+        roles: ['user', 'assistant'],
         includeRewound: false,
         order: 'asc',
         contentCharLimit: null,
-      }),
-    ]);
-    expect(invoke).toHaveBeenNthCalledWith(4, 'dev-old', 'local-db:history:messages', [
-      expect.objectContaining({
-        sessionId: 'remote-old',
-        fromMs: 1501,
-        roles: ['assistant'],
-        includeRewound: false,
-        order: 'asc',
-        contentCharLimit: 1200,
       }),
     ]);
 
@@ -792,8 +776,78 @@ describe('makerApiFor 路由(完整对等会话级操作)', () => {
     expect(invoke).toHaveBeenCalledWith(
       'dev-old',
       'local-db:history:messages',
-      [expect.objectContaining({ roles: ['user'], contentCharLimit: null })],
+      [expect.objectContaining({ roles: ['user', 'assistant'], contentCharLimit: null })],
     );
+  });
+
+  it('navIndexBatchFor:旧被控端超过单批 12 页时保留续拉游标并跨批保留同时间戳顺序与回答摘要', async () => {
+    const { invoke } = stubElectron();
+    const { navIndexBatchFor } = await import('@/lib/makerTransport');
+    const { remoteProjectsStore } = await import('@/features/device-link/remoteProjectsStore');
+
+    remoteProjectsStore.setDeviceSessions('dev-paged', 'PagedOldMac', [sess('remote-paged')]);
+    invoke.mockRejectedValueOnce(new Error('[DEVICE_LINK_CHANNEL_NOT_ALLOWED] not allowed'));
+
+    for (let i = 1; i <= 15; i += 1) {
+      const items: Array<Record<string, unknown>> = [];
+      if (i === 13) {
+        items.push({
+          clientId: 'a-boundary-12',
+          role: 'assistant',
+          content: '第十二问跨批回答',
+          agentMeta: { turnCompleted: true },
+          createdAt: 13_000,
+        });
+      }
+      items.push({
+        clientId: `u-${i}`,
+        role: 'user',
+        content: `第 ${i} 问`,
+        agentMeta: null,
+        createdAt: i * 1_000,
+      });
+      invoke.mockResolvedValueOnce({
+        items,
+        hasMore: i < 15,
+        nextCursor: i < 15 ? { createdAt: i * 1_000, id: `row-${i}`, rowid: i } : null,
+      });
+    }
+
+    const batch1 = await navIndexBatchFor('remote-paged');
+    expect(batch1.entries).toHaveLength(12);
+    expect(batch1.hasMore).toBe(true);
+    expect(typeof batch1.continueFetch).toBe('function');
+
+    const batch2 = await batch1.continueFetch!();
+    expect(batch2.hasMore).toBe(false);
+    expect(batch2.continueFetch).toBeUndefined();
+    expect(batch2.entries).toHaveLength(15);
+    expect(batch2.entries[11]).toMatchObject({
+      id: 'u-12',
+      answerExcerpt: '第十二问跨批回答',
+    });
+    expect(batch2.entries[12]).toMatchObject({
+      id: 'u-13',
+      preview: '第 13 问',
+    });
+    expect(batch2.entries[12].answerExcerpt).toBeUndefined();
+
+    invoke.mockClear();
+    const stalledCursor = { createdAt: 1000, id: 'stuck', rowid: 1 };
+    invoke.mockResolvedValueOnce({
+      items: [{ clientId: 's-1', role: 'user', content: '卡住的游标', agentMeta: null, createdAt: 1000 }],
+      hasMore: true,
+      nextCursor: stalledCursor,
+    });
+    invoke.mockResolvedValueOnce({
+      items: [],
+      hasMore: true,
+      nextCursor: stalledCursor,
+    });
+    const stalled = await navIndexBatchFor('remote-paged');
+    expect(stalled.entries.map((e) => e.id)).toEqual(['s-1']);
+    expect(stalled.hasMore).toBe(true);
+    expect(stalled.continueFetch).toBeUndefined();
   });
 });
 

@@ -364,7 +364,12 @@ function isSyntheticTriggerRaw(clientId: string, parsedContent: unknown): boolea
   return typeof obj?.text === 'string' && obj.text.startsWith(UI_ACTION_TRIGGER_PREFIX);
 }
 
-export function deriveNavRailEntriesFromDbRows(rows: readonly NavIndexDbRow[]): NavRailEntry[] {
+export interface NavRailDbRowFolder {
+  push(row: NavIndexDbRow): void;
+  snapshot(): NavRailEntry[];
+}
+
+export function createNavRailDbRowFolder(): NavRailDbRowFolder {
   const entries: NavRailEntry[] = [];
   let lastOwnsAnswers = false;
   let lastExcerptSealed = false;
@@ -385,11 +390,15 @@ export function deriveNavRailEntriesFromDbRows(rows: readonly NavIndexDbRow[]): 
     pendingAnswers = [];
   };
 
+  const currentTailExcerpt = (): string | null => {
+    const live = lastExcerptSealed ? null : excerptFromPending();
+    return live ?? committedExcerpt;
+  };
+
   const applyToLastEntry = () => {
     const last = entries[entries.length - 1];
     if (last) {
-      const live = lastExcerptSealed ? null : excerptFromPending();
-      const excerpt = live ?? committedExcerpt;
+      const excerpt = currentTailExcerpt();
       if (excerpt) last.answerExcerpt = excerpt;
     }
     pendingAnswers = [];
@@ -402,16 +411,16 @@ export function deriveNavRailEntriesFromDbRows(rows: readonly NavIndexDbRow[]): 
     lastExcerptSealed = false;
   };
 
-  for (const row of rows) {
+  const push = (row: NavIndexDbRow): void => {
     const meta = asRecord(safeParseJson(row.agentMeta));
-    if (isSubagentRow(meta)) continue;
+    if (isSubagentRow(meta)) return;
 
     if (row.role === 'user') {
-      if (meta?.delivery === 'steer') continue;
+      if (meta?.delivery === 'steer') return;
       const parsedContent = safeParseJson(row.content);
       if (meta?.autoResume === true || isSyntheticTriggerRaw(row.clientId, parsedContent)) {
         closeAnswerTurn();
-        continue;
+        return;
       }
 
       const parsed = parseStoredUserContent(parsedContent);
@@ -421,7 +430,7 @@ export function deriveNavRailEntriesFromDbRows(rows: readonly NavIndexDbRow[]): 
 
       if (isVoiceCallTaskMessage(row.clientId, row.sessionId, userText, meta?.autoReviewUserText)) {
         closeAnswerTurn();
-        continue;
+        return;
       }
 
       const sourceDevice = readMessageSourceDevice(meta);
@@ -479,13 +488,13 @@ export function deriveNavRailEntriesFromDbRows(rows: readonly NavIndexDbRow[]): 
         });
         lastOwnsAnswers = true;
       }
-      continue;
+      return;
     }
 
-    if (!lastOwnsAnswers) continue;
-    if (row.role !== 'assistant') continue;
+    if (!lastOwnsAnswers) return;
+    if (row.role !== 'assistant') return;
     const parsedContent = safeParseJson(row.content);
-    if (isAssistantSystemCardRow(parsedContent, meta)) continue;
+    if (isAssistantSystemCardRow(parsedContent, meta)) return;
 
     const text = extractAssistantText(parsedContent);
     if (text.trim().length > 0) pendingAnswers.push(text);
@@ -493,8 +502,23 @@ export function deriveNavRailEntriesFromDbRows(rows: readonly NavIndexDbRow[]): 
       commitPendingIfAny();
       lastExcerptSealed = true;
     }
-  }
+  };
 
-  applyToLastEntry();
-  return entries;
+  const snapshot = (): NavRailEntry[] => {
+    if (entries.length === 0) return [];
+    const last = entries[entries.length - 1];
+    const excerpt = currentTailExcerpt();
+    if (!excerpt || last.answerExcerpt === excerpt) return entries.slice();
+    return [...entries.slice(0, -1), { ...last, answerExcerpt: excerpt }];
+  };
+
+  return { push, snapshot };
+}
+
+export function deriveNavRailEntriesFromDbRows(rows: readonly NavIndexDbRow[]): NavRailEntry[] {
+  const folder = createNavRailDbRowFolder();
+  for (const row of rows) {
+    folder.push(row);
+  }
+  return folder.snapshot();
 }

@@ -370,7 +370,7 @@ import { useTopRightChipSlot } from './TopRightChipStack';
 import { usePrevUserMessageInView } from './usePrevUserMessageInView';
 import { JumpToBottomChip } from './JumpToBottomChip';
 import { SCROLL_DIRECTION_DEAD_ZONE_PX, useJumpToBottomVisibility } from './useJumpToBottomVisibility';
-import { navIndexFor } from '@/lib/makerTransport';
+import { navIndexBatchFor, type NavIndexBatchResult } from '@/lib/makerTransport';
 import { MessageNavRail } from './MessageNavRail';
 import {
   mergeNavRailEntries,
@@ -3853,6 +3853,21 @@ export function MessageStream({
     },
     [finishProgrammaticScroll, refreshViewportAnchor],
   );
+  const railJumpSeqRef = useRef(0);
+  const [railJumpRequest, setRailJumpRequest] = useState<{
+    id: string;
+    seq: number;
+    loading: boolean;
+  } | null>(null);
+  const lastAppliedRailJumpRef = useRef(0);
+  const cancelRailJump = useCallback(() => {
+    railJumpSeqRef.current += 1;
+    lastAppliedRailJumpRef.current = railJumpSeqRef.current;
+    setRailJumpRequest((prev) => (prev === null ? prev : null));
+  }, []);
+  useLayoutEffect(() => {
+    cancelRailJump();
+  }, [sessionId, cancelRailJump]);
   const settleFocusJump = useCallback(() => {
     const jump = focusJumpRef.current;
     if (!jump || jump.settling) return;
@@ -3967,6 +3982,7 @@ export function MessageStream({
     if (!root) return;
     const onUserInput = () => {
       cancelFocusJump();
+      cancelRailJump();
     };
     const onNavigationKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
@@ -3995,7 +4011,7 @@ export function MessageStream({
       window.removeEventListener('keydown', onNavigationKey);
       root.removeEventListener('scrollend', onScrollEnd);
     };
-  }, [cancelFocusJump, settleFocusJump]);
+  }, [cancelFocusJump, cancelRailJump, settleFocusJump]);
 
   useLayoutEffect(() => {
     if (!focusMessageClientId || !focusRequestKey) {
@@ -4009,6 +4025,7 @@ export function MessageStream({
       cancelFocusJump({ refreshAnchor: true });
     }
     if (lastAppliedFocusRef.current === focusRequestKey) return;
+    cancelRailJump();
     setHighlightMessageClientId(null);
     const lastItemKey = allRenderItems.at(-1)?.key ?? null;
     const missingFocus = lastMissingFocusRef.current;
@@ -4093,6 +4110,7 @@ export function MessageStream({
     visibleRenderItems,
     beginProgrammaticScroll,
     cancelFocusJump,
+    cancelRailJump,
     settleFocusJump,
     syncMessageViewport,
   ]);
@@ -4813,6 +4831,7 @@ export function MessageStream({
     [finishProgrammaticScroll, refreshViewportAnchor],
   );
   const clearChipJumpSuppression = useCallback(() => {
+    cancelRailJump();
     restoringRef.current = false;
     suppressHeightCompensationUntilRef.current = 0;
     disclosureAnchorRef.current = null;
@@ -4844,7 +4863,7 @@ export function MessageStream({
       const root = scrollRef.current;
       if (root) root.scrollTo({ top: root.scrollTop, behavior: 'auto' });
     }
-  }, [cancelFocusJump, finishChipJump, finishProgrammaticScroll, unpinAutoFollowForUserUpIntent]);
+  }, [cancelFocusJump, cancelRailJump, finishChipJump, finishProgrammaticScroll, unpinAutoFollowForUserUpIntent]);
   const settleChipJump = useCallback(
     (expectedGeneration?: number) => {
       const generation = expectedGeneration ?? chipJumpGenerationRef.current;
@@ -5335,6 +5354,7 @@ export function MessageStream({
       setIsTurnTopAnchored(false);
     }
     cancelFocusJump({ consumeDeferredDelete: true });
+    cancelRailJump();
     const chipJumpGeneration = chipJumpGenerationRef.current;
     if (chipJumpGeneration !== null) {
       finishChipJump(chipJumpGeneration, { consumeDeferredDelete: true });
@@ -5354,6 +5374,7 @@ export function MessageStream({
     pinToBottom(true);
   }, [
     cancelFocusJump,
+    cancelRailJump,
     finishChipJump,
     focusMessageClientId,
     focusMessageRequestId,
@@ -5376,6 +5397,7 @@ export function MessageStream({
     if (contentRef.current) contentRef.current.style.minHeight = '';
     restoringRef.current = false;
     cancelFocusJump({ consumeDeferredDelete: true });
+    cancelRailJump();
     const chipJumpGeneration = chipJumpGenerationRef.current;
     if (chipJumpGeneration !== null) {
       finishChipJump(chipJumpGeneration, { consumeDeferredDelete: true });
@@ -5393,6 +5415,7 @@ export function MessageStream({
   }, [
     beginProgrammaticScroll,
     cancelFocusJump,
+    cancelRailJump,
     finishChipJump,
     finishProgrammaticScroll,
     refreshViewportAnchor,
@@ -5419,6 +5442,7 @@ export function MessageStream({
       }
       if (!ownsHardwareScrollActions) return false;
       if (action.type === 'scroll') {
+        cancelRailJump();
         joystickScrollRef.current = { direction: action.direction, intensity: action.intensity };
         if (joystickScrollFrameRef.current !== null) return true;
         let lastAt = performance.now();
@@ -5455,6 +5479,7 @@ export function MessageStream({
       const el = scrollRef.current;
       if (!el) return false;
       const direction = action.commandId === 'conversation.scrollUp' ? -1 : 1;
+      cancelRailJump();
       if (direction < 0) unpinAutoFollowForUserUpIntent();
       el.scrollBy({
         top: direction * Math.max(160, el.clientHeight * 0.7),
@@ -5463,6 +5488,7 @@ export function MessageStream({
       return true;
     });
   }, [
+    cancelRailJump,
     ownsHardwareScrollActions,
     scrollToBottomSmooth,
     stopJoystickScroll,
@@ -6158,6 +6184,7 @@ export function MessageStream({
     ) as HTMLElement | null;
     if (!el) return;
     cancelFocusJump({ consumeDeferredDelete: true });
+    cancelRailJump();
     suppressAfterClick();
     beginChipJump({
       clientId: prevUserMsgId,
@@ -6165,7 +6192,7 @@ export function MessageStream({
       topOffset: 0,
     });
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [prevUserMsgId, suppressAfterClick, beginChipJump, cancelFocusJump]);
+  }, [prevUserMsgId, suppressAfterClick, beginChipJump, cancelFocusJump, cancelRailJump]);
 
   const prevPreview = prevUserMsgId ? firstNonEmptyLine(previewById.get(prevUserMsgId) ?? '') : '';
 
@@ -6213,25 +6240,55 @@ export function MessageStream({
     }
     const activeSessionId = sessionId!;
     let cancelled = false;
+    let cancelScheduled: (() => void) | null = null;
+    const filterVisibleRows = (rows: readonly NavRailEntry[]): NavRailEntry[] =>
+      historyVisibleAfter !== undefined
+        ? rows.filter((entry) => {
+            const ms = entry.sender.createdAt ? Date.parse(entry.sender.createdAt) : Number.NaN;
+            return Number.isNaN(ms) || ms >= historyVisibleAfter;
+          })
+        : [...rows];
+    const scheduleNext = (run: () => void) => {
+      if (typeof window.requestIdleCallback === 'function') {
+        const id = window.requestIdleCallback(run, { timeout: 500 });
+        cancelScheduled = () => window.cancelIdleCallback(id);
+        return;
+      }
+      const id = window.setTimeout(run, 50);
+      cancelScheduled = () => window.clearTimeout(id);
+    };
     setNavIndexStatus('idle');
-    void navIndexFor(activeSessionId, { clearedAtMs: historyClearedAtMs }).then(
-      (rows) => {
+    const handleBatch = (batch: NavIndexBatchResult, isContinuation: boolean) => {
+      if (cancelled) return;
+      if (!batch || !Array.isArray(batch.entries)) {
+        if (!isContinuation) setIndexedNavRailEntries(null);
+        setNavIndexStatus('unavailable');
+        return;
+      }
+      setIndexedNavRailEntries(filterVisibleRows(batch.entries));
+      if (!batch.hasMore) {
+        setNavIndexStatus('ready');
+        return;
+      }
+      if (!batch.continueFetch) {
+        setNavIndexStatus('unavailable');
+        return;
+      }
+      const nextFetch = batch.continueFetch;
+      scheduleNext(() => {
+        cancelScheduled = null;
         if (cancelled) return;
-        if (Array.isArray(rows)) {
-          const filteredRows =
-            historyVisibleAfter !== undefined
-              ? rows.filter((entry) => {
-                  const ms = entry.sender.createdAt ? Date.parse(entry.sender.createdAt) : Number.NaN;
-                  return Number.isNaN(ms) || ms >= historyVisibleAfter;
-                })
-              : rows;
-          setIndexedNavRailEntries(filteredRows);
-          setNavIndexStatus('ready');
-        } else {
-          setIndexedNavRailEntries(null);
-          setNavIndexStatus('unavailable');
-        }
-      },
+        void nextFetch().then(
+          (nextBatch) => handleBatch(nextBatch, true),
+          () => {
+            if (cancelled) return;
+            setNavIndexStatus('unavailable');
+          },
+        );
+      });
+    };
+    void navIndexBatchFor(activeSessionId, { clearedAtMs: historyClearedAtMs }).then(
+      (batch) => handleBatch(batch, false),
       () => {
         if (cancelled) return;
         setIndexedNavRailEntries(null);
@@ -6240,6 +6297,8 @@ export function MessageStream({
     );
     return () => {
       cancelled = true;
+      cancelScheduled?.();
+      cancelScheduled = null;
     };
   }, [
     navRailEnabled,
@@ -6303,13 +6362,6 @@ export function MessageStream({
     runAutomaticLoad,
   ]);
 
-  const railJumpSeqRef = useRef(0);
-  const [railJumpRequest, setRailJumpRequest] = useState<{
-    id: string;
-    seq: number;
-    loading: boolean;
-  } | null>(null);
-  const lastAppliedRailJumpRef = useRef(0);
   const handleNavRailJump = useCallback(
     (clientId: string) => {
       cancelFocusJump();
@@ -6357,6 +6409,7 @@ export function MessageStream({
     if (!targetKey) {
       if (!railJumpRequest.loading) {
         lastAppliedRailJumpRef.current = railJumpRequest.seq;
+        setRailJumpRequest((prev) => (prev && prev.seq === railJumpRequest.seq ? null : prev));
       }
       return;
     }
@@ -6378,6 +6431,7 @@ export function MessageStream({
     ) as HTMLElement | null;
     if (!el) return;
     lastAppliedRailJumpRef.current = railJumpRequest.seq;
+    setRailJumpRequest((prev) => (prev && prev.seq === railJumpRequest.seq ? null : prev));
     if (typeof turnTopAnchoredKeyRef !== 'undefined') {
       turnTopAnchoredKeyRef.current = null;
     }

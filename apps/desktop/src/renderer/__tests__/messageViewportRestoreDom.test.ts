@@ -828,4 +828,152 @@ describe('MessageStream buddy DM nav-index scope', () => {
     });
     expect(result.navIndex).toHaveBeenCalledWith('ordinary-task-nav');
   });
+
+  it('点击未加载刻度后若用户滚动正文，历史加载完成不得再把视口拉回旧目标', async () => {
+    const indexedEntries = Array.from({ length: 5 }, (_, index) => ({
+      id: `idx-u${index + 1}`,
+      preview: `第 ${index + 1} 问`,
+      sender: { createdAt: new Date(1_700_000_000_000 + index * 1000).toISOString() },
+      isOwn: true,
+    }));
+    const loadedMessages: ChatMessage[] = indexedEntries.slice(1).map((entry, index) => ({
+      clientId: entry.id,
+      role: 'user',
+      content: entry.preview,
+      createdAt: new Date(1_700_000_001_000 + index * 1000).toISOString(),
+    }));
+    const allMessages: ChatMessage[] = [
+      {
+        clientId: 'idx-u1',
+        role: 'user',
+        content: '第 1 问',
+        createdAt: new Date(1_700_000_000_000).toISOString(),
+      },
+      ...loadedMessages,
+    ];
+    let resolveLoad!: (value: ChatMessage | null) => void;
+    const loadAroundSpy = vi
+      .spyOn(makerChatStore, 'loadAroundMessageClientId')
+      .mockImplementation(() => new Promise<ChatMessage | null>((resolve) => { resolveLoad = resolve; }));
+
+    const container = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(container);
+    const navIndex = vi.fn().mockResolvedValue(indexedEntries);
+    vi.stubGlobal('electronAPI', {
+      onSelectionContextMenuAddToChat: () => () => {},
+      localDb: {
+        messages: { navIndex, onDeleted: () => () => {} },
+      },
+      deviceLink: { invoke: vi.fn().mockResolvedValue([]), onRemotePush: () => () => {} },
+    });
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    const rafQueue: Array<FrameRequestCallback | null> = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      if (id > 0 && id <= rafQueue.length) rafQueue[id - 1] = null;
+    });
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {},
+    }));
+    vi.stubGlobal('CSS', { ...globalThis.CSS, escape: (id: string) => id });
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-scroll-container')) return new DOMRect(0, 0, 1100, 700);
+      if (this.getAttribute('data-message-client-id') === 'idx-u1') return new DOMRect(0, 120, 800, 40);
+      return originalRect.call(this);
+    });
+    const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    const originalScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get() {
+        return this.hasAttribute('data-scroll-container') ? 700 : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get() {
+        return this.hasAttribute('data-scroll-container') ? 2400 : 0;
+      },
+    });
+
+    const flushRaf = async () => {
+      await act(async () => {
+        for (let idx = 0; idx < rafQueue.length && idx < 32; idx += 1) {
+          const cb = rafQueue[idx];
+          rafQueue[idx] = null;
+          cb?.(0);
+        }
+        await Promise.resolve();
+      });
+    };
+    const renderStream = async (messages: ChatMessage[]) => {
+      await act(async () => {
+        root.render(
+          createElement(
+            MemoryRouter,
+            null,
+            createElement(ConfirmDialogProvider, {
+              children: createElement(
+                TooltipProvider,
+                null,
+                createElement(MessageStream, {
+                  sessionId: 'rail-jump-cancel-session',
+                  messages,
+                  workingDir: '',
+                  historyLoaded: true,
+                  hasMoreMessages: true,
+                }),
+              ),
+            }),
+          ),
+        );
+        await Promise.resolve();
+      });
+      await flushRaf();
+    };
+
+    try {
+      await renderStream(loadedMessages);
+      const scrollEl = container.querySelector<HTMLElement>('[data-scroll-container]')!;
+      const scrollToSpy = vi.fn();
+      scrollEl.scrollTo = scrollToSpy as unknown as typeof scrollEl.scrollTo;
+
+      const firstTick = container.querySelector<HTMLButtonElement>('[data-message-nav-index="0"]')!;
+      await act(async () => {
+        fireEvent.click(firstTick);
+        await Promise.resolve();
+      });
+      expect(loadAroundSpy).toHaveBeenCalledWith('rail-jump-cancel-session', 'idx-u1', { radius: 60 });
+
+      await act(async () => {
+        fireEvent.wheel(scrollEl, { deltaY: -120 });
+        await Promise.resolve();
+      });
+      scrollToSpy.mockClear();
+
+      await act(async () => {
+        resolveLoad(allMessages[0]);
+        await Promise.resolve();
+      });
+      await renderStream(allMessages);
+
+      expect(scrollToSpy).not.toHaveBeenCalled();
+    } finally {
+      loadAroundSpy.mockRestore();
+      act(() => root.unmount());
+      container.remove();
+      geometry.mockRestore();
+      if (originalClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalClientHeight);
+      if (originalScrollHeight) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalScrollHeight);
+      vi.unstubAllGlobals();
+    }
+  });
 });
