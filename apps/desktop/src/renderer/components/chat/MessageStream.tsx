@@ -3865,6 +3865,8 @@ export function MessageStream({
     lastAppliedRailJumpRef.current = railJumpSeqRef.current;
     setRailJumpRequest((prev) => (prev === null ? prev : null));
   }, []);
+  const cancelRailJumpRef = useRef(cancelRailJump);
+  cancelRailJumpRef.current = cancelRailJump;
   useLayoutEffect(() => {
     cancelRailJump();
   }, [sessionId, cancelRailJump]);
@@ -3982,7 +3984,7 @@ export function MessageStream({
     if (!root) return;
     const onUserInput = () => {
       cancelFocusJump();
-      cancelRailJump();
+      if (typeof cancelRailJumpRef !== 'undefined') cancelRailJumpRef.current();
     };
     const onNavigationKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
@@ -4011,7 +4013,7 @@ export function MessageStream({
       window.removeEventListener('keydown', onNavigationKey);
       root.removeEventListener('scrollend', onScrollEnd);
     };
-  }, [cancelFocusJump, cancelRailJump, settleFocusJump]);
+  }, [cancelFocusJump, settleFocusJump]);
 
   useLayoutEffect(() => {
     if (!focusMessageClientId || !focusRequestKey) {
@@ -4025,7 +4027,7 @@ export function MessageStream({
       cancelFocusJump({ refreshAnchor: true });
     }
     if (lastAppliedFocusRef.current === focusRequestKey) return;
-    cancelRailJump();
+    if (typeof cancelRailJumpRef !== 'undefined') cancelRailJumpRef.current();
     setHighlightMessageClientId(null);
     const lastItemKey = allRenderItems.at(-1)?.key ?? null;
     const missingFocus = lastMissingFocusRef.current;
@@ -4110,7 +4112,6 @@ export function MessageStream({
     visibleRenderItems,
     beginProgrammaticScroll,
     cancelFocusJump,
-    cancelRailJump,
     settleFocusJump,
     syncMessageViewport,
   ]);
@@ -4831,7 +4832,7 @@ export function MessageStream({
     [finishProgrammaticScroll, refreshViewportAnchor],
   );
   const clearChipJumpSuppression = useCallback(() => {
-    cancelRailJump();
+    if (typeof cancelRailJumpRef !== 'undefined') cancelRailJumpRef.current();
     restoringRef.current = false;
     suppressHeightCompensationUntilRef.current = 0;
     disclosureAnchorRef.current = null;
@@ -4863,7 +4864,7 @@ export function MessageStream({
       const root = scrollRef.current;
       if (root) root.scrollTo({ top: root.scrollTop, behavior: 'auto' });
     }
-  }, [cancelFocusJump, cancelRailJump, finishChipJump, finishProgrammaticScroll, unpinAutoFollowForUserUpIntent]);
+  }, [cancelFocusJump, finishChipJump, finishProgrammaticScroll, unpinAutoFollowForUserUpIntent]);
   const settleChipJump = useCallback(
     (expectedGeneration?: number) => {
       const generation = expectedGeneration ?? chipJumpGenerationRef.current;
@@ -5354,7 +5355,7 @@ export function MessageStream({
       setIsTurnTopAnchored(false);
     }
     cancelFocusJump({ consumeDeferredDelete: true });
-    cancelRailJump();
+    if (typeof cancelRailJumpRef !== 'undefined') cancelRailJumpRef.current();
     const chipJumpGeneration = chipJumpGenerationRef.current;
     if (chipJumpGeneration !== null) {
       finishChipJump(chipJumpGeneration, { consumeDeferredDelete: true });
@@ -5374,7 +5375,6 @@ export function MessageStream({
     pinToBottom(true);
   }, [
     cancelFocusJump,
-    cancelRailJump,
     finishChipJump,
     focusMessageClientId,
     focusMessageRequestId,
@@ -5397,7 +5397,7 @@ export function MessageStream({
     if (contentRef.current) contentRef.current.style.minHeight = '';
     restoringRef.current = false;
     cancelFocusJump({ consumeDeferredDelete: true });
-    cancelRailJump();
+    if (typeof cancelRailJumpRef !== 'undefined') cancelRailJumpRef.current();
     const chipJumpGeneration = chipJumpGenerationRef.current;
     if (chipJumpGeneration !== null) {
       finishChipJump(chipJumpGeneration, { consumeDeferredDelete: true });
@@ -5415,7 +5415,6 @@ export function MessageStream({
   }, [
     beginProgrammaticScroll,
     cancelFocusJump,
-    cancelRailJump,
     finishChipJump,
     finishProgrammaticScroll,
     refreshViewportAnchor,
@@ -5442,7 +5441,7 @@ export function MessageStream({
       }
       if (!ownsHardwareScrollActions) return false;
       if (action.type === 'scroll') {
-        cancelRailJump();
+        if (typeof cancelRailJumpRef !== 'undefined') cancelRailJumpRef.current();
         joystickScrollRef.current = { direction: action.direction, intensity: action.intensity };
         if (joystickScrollFrameRef.current !== null) return true;
         let lastAt = performance.now();
@@ -5479,7 +5478,7 @@ export function MessageStream({
       const el = scrollRef.current;
       if (!el) return false;
       const direction = action.commandId === 'conversation.scrollUp' ? -1 : 1;
-      cancelRailJump();
+      if (typeof cancelRailJumpRef !== 'undefined') cancelRailJumpRef.current();
       if (direction < 0) unpinAutoFollowForUserUpIntent();
       el.scrollBy({
         top: direction * Math.max(160, el.clientHeight * 0.7),
@@ -5488,7 +5487,6 @@ export function MessageStream({
       return true;
     });
   }, [
-    cancelRailJump,
     ownsHardwareScrollActions,
     scrollToBottomSmooth,
     stopJoystickScroll,
@@ -6184,7 +6182,7 @@ export function MessageStream({
     ) as HTMLElement | null;
     if (!el) return;
     cancelFocusJump({ consumeDeferredDelete: true });
-    cancelRailJump();
+    if (typeof cancelRailJumpRef !== 'undefined') cancelRailJumpRef.current();
     suppressAfterClick();
     beginChipJump({
       clientId: prevUserMsgId,
@@ -6192,7 +6190,7 @@ export function MessageStream({
       topOffset: 0,
     });
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [prevUserMsgId, suppressAfterClick, beginChipJump, cancelFocusJump, cancelRailJump]);
+  }, [prevUserMsgId, suppressAfterClick, beginChipJump, cancelFocusJump]);
 
   const prevPreview = prevUserMsgId ? firstNonEmptyLine(previewById.get(prevUserMsgId) ?? '') : '';
 

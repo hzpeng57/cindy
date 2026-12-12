@@ -2614,4 +2614,75 @@ describe('local-db:messages:nav-index', () => {
 
     expect(await handler({}, 'missing-session')).toEqual([]);
   });
+
+  it('trims IM context fields out of nav-index sender.hookSource while preserving preview and heading', async () => {
+    const sqlite = createDb();
+    sqlite.prepare('INSERT INTO sessions (id, cleared_at) VALUES (?, NULL)').run('s-im-nav');
+    sqlite
+      .prepare(
+        'INSERT INTO messages (id, client_id, session_id, role, content, tool_use_id, agent_meta, created_at, rewind_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL)',
+      )
+      .run(
+        'm-im-1',
+        'u-im-1',
+        's-im-nav',
+        'user',
+        JSON.stringify('[群聊上下文]\n很长的上下文\n\n原始消息'),
+        JSON.stringify({
+          imSource: {
+            im: 'feishu',
+            channelName: '产品研发群',
+            userText: '帮我看下飞书里的这个报错',
+            contentFormat: 'user-text',
+            threadContext: [{ author: 'Alice', text: '很长的历史回复'.repeat(100) }],
+            contextSnapshot: {
+              groupContext: '群消息快照'.repeat(4000),
+              replyContext: '引用消息'.repeat(1000),
+              groupMessageCount: 50,
+            },
+            origin: {
+              chat: { kind: 'group', name: '产品研发群' },
+              sender: { id: 'ou_123', name: 'Alice', isOwner: false },
+            },
+            feishuReply: {
+              botContextId: 'bot-1',
+              ownerId: 'owner-1',
+              scopeKey: 'scope-1',
+              parentMessageId: 'om_1',
+            },
+          },
+        }),
+        4000,
+      );
+
+    registerMessageIpc();
+    const handler = h.handlers.get('local-db:messages:nav-index')!;
+    const rows = (await handler({}, 's-im-nav')) as Array<{
+      id: string;
+      preview: string;
+      isOwn: boolean;
+      sender: { hookSource?: Record<string, unknown>; createdAt?: string };
+    }>;
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual({
+      id: 'u-im-1',
+      preview: '帮我看下飞书里的这个报错',
+      isOwn: false,
+      sender: {
+        createdAt: new Date(4000).toISOString(),
+        hookSource: {
+          im: 'feishu',
+          origin: {
+            chat: { kind: 'group', name: '产品研发群' },
+            sender: { id: 'ou_123', name: 'Alice', isOwner: false },
+          },
+        },
+      },
+    });
+    expect(rows[0].sender.hookSource).not.toHaveProperty('userText');
+    expect(rows[0].sender.hookSource).not.toHaveProperty('threadContext');
+    expect(rows[0].sender.hookSource).not.toHaveProperty('contextSnapshot');
+    expect(rows[0].sender.hookSource).not.toHaveProperty('feishuReply');
+  });
 });

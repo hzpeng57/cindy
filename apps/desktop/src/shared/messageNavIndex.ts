@@ -364,6 +364,38 @@ function isSyntheticTriggerRaw(clientId: string, parsedContent: unknown): boolea
   return typeof obj?.text === 'string' && obj.text.startsWith(UI_ACTION_TRIGGER_PREFIX);
 }
 
+function compactHookSource(source: ImMessageSource | undefined): ImMessageSource | undefined {
+  if (!source || typeof source.im !== 'string' || !source.im) return undefined;
+  const originRec = asRecord(source.origin);
+  const chatRec = asRecord(originRec?.chat);
+  const senderRec = asRecord(originRec?.sender);
+  const chatKind: 'direct' | 'group' | null =
+    chatRec?.kind === 'direct' || chatRec?.kind === 'group' ? chatRec.kind : null;
+  const chat =
+    chatRec && chatKind
+      ? {
+          kind: chatKind,
+          ...(typeof chatRec.name === 'string' && chatRec.name ? { name: chatRec.name } : {}),
+        }
+      : undefined;
+  const originSender =
+    senderRec && typeof senderRec.isOwner === 'boolean'
+      ? {
+          isOwner: senderRec.isOwner,
+          ...(typeof senderRec.id === 'string' && senderRec.id ? { id: senderRec.id } : {}),
+          ...(typeof senderRec.name === 'string' && senderRec.name ? { name: senderRec.name } : {}),
+        }
+      : undefined;
+  const origin =
+    chat || originSender
+      ? { ...(chat ? { chat } : {}), ...(originSender ? { sender: originSender } : {}) }
+      : undefined;
+  return {
+    im: source.im,
+    ...(origin ? { origin } : {}),
+  };
+}
+
 export interface NavRailDbRowFolder {
   push(row: NavIndexDbRow): void;
   snapshot(): NavRailEntry[];
@@ -452,11 +484,12 @@ export function createNavRailDbRowFolder(): NavRailDbRowFolder {
         typeof row.createdAt === 'number' && Number.isFinite(row.createdAt)
           ? new Date(row.createdAt).toISOString()
           : undefined;
+      const senderHookSource = compactHookSource(hookSource);
       const sender: NavRailEntrySender = {
         ...(sourceDevice ? { sourceDevice } : {}),
         ...(sourcePlugin ? { sourcePlugin } : {}),
         ...(automationOrigin ? { automationOrigin } : {}),
-        ...(hookSource ? { hookSource } : {}),
+        ...(senderHookSource ? { hookSource: senderHookSource } : {}),
         ...(sharedAuthorName ? { sharedAuthorName } : {}),
         ...(createdAt ? { createdAt } : {}),
       };
